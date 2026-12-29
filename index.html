@@ -650,6 +650,17 @@ kbd{background:#eef1f7; border-radius:5px; padding:1px 6px; font-size:12px; colo
   .auth-mode{margin:0 0 12px; font-size:12.5px; color:var(--muted); display:flex; gap:12px; align-items:center; flex-wrap:wrap}
   .auth-mode button{border:1px solid var(--line); background:var(--card); color:var(--muted); border-radius:99px; padding:4px 12px; font-size:12px; cursor:pointer; font-family:inherit}
   .auth-mode button.on{border-color:var(--brand); color:var(--brand); font-weight:700}
+
+  /* 背题模式：简答/计算答案框（复用 .so 样式但块级） */
+  .sq .so.big-ans{display:block; padding:12px 14px; margin:2px 0 4px; white-space:normal}
+  .sq .so.big-ans .k{float:left; margin-right:10px; margin-top:2px}
+  .sq .so.big-ans > span:last-child{display:block; line-height:1.8}
+  .sq .so.big-ans br{content:""; display:block; margin:4px 0}
+  .sq.hide-ans .so.big-ans{background:transparent !important; border-color:var(--line) !important; color:var(--muted)}
+  .sq.hide-ans .so.big-ans > span:last-child{color:transparent; text-shadow:0 0 6px rgba(0,0,0,.5); user-select:none}
+  .sq.hide-ans .so.big-ans br{display:none}
+  .sq.hide-ans .ex{visibility:hidden}
+  .sq.sq-big .stem{margin-bottom:10px}
 </style>
 <script>
   (function(){
@@ -751,6 +762,11 @@ kbd{background:#eef1f7; border-radius:5px; padding:1px 6px; font-size:12px; colo
   <section id="studyView" class="hidden">
     <div class="card pad">
       <div class="study-bar">
+        <div class="study-filter" id="studyTypeFilter">
+          <button data-t="choice" class="on">⚡ 选择题 80</button>
+          <button data-t="short">💬 简答题 24</button>
+          <button data-t="calc">🧮 计算题 16</button>
+        </div>
         <div class="study-filter" id="studyFilter"></div>
         <label class="search">
           <span>🔍</span>
@@ -869,6 +885,7 @@ const state = {
   answered: false,
   mode: 'quiz',
   studyFilter: 'all',
+  studyType: 'choice',   // choice | short | calc
   studyHide: false,
   keyword: '',
 };
@@ -1067,25 +1084,36 @@ function setMode(mode){
 
 /* =================== 背题模式 =================== */
 function studyPool(){
-  let list = ALL;
-  if(state.studyFilter === 'wrong') list = list.filter(q => store.wrong[q.id]);
-  if(state.studyFilter === 'star') list = list.filter(q => isStar(q.id));
+  // 按题型取题源：选择题 ALL，简答题/计算题 BANK2
+  let list;
+  if (state.studyType === 'short') list = BANK2.short || [];
+  else if (state.studyType === 'calc') list = BANK2.calc || [];
+  else list = ALL;
+
+  const isChoice = state.studyType === 'choice';
+  if (state.studyFilter === 'wrong') {
+    list = list.filter(q => isChoice ? store.wrong[q.id] : isBigWrong(q.id));
+  }
+  if (state.studyFilter === 'star') list = list.filter(q => isStar(q.id));
   const kw = state.keyword.trim().toLowerCase();
-  if(kw){
-    list = list.filter(q =>
-      q.q.toLowerCase().includes(kw) ||
-      q.options.some(o => o.toLowerCase().includes(kw)) ||
-      q.explain.toLowerCase().includes(kw) ||
-      q.cat.toLowerCase().includes(kw));
+  if (kw) {
+    list = list.filter(q => {
+      const parts = [q.q, q.cat, q.explain || '', q.answer || '', q.tip || ''];
+      if (q.options) parts.push(q.options.join(' '));
+      return parts.join(' ').toLowerCase().includes(kw);
+    });
   }
   return list;
 }
 
 function renderStudy(){
   const fbox = $('studyFilter');
+  const type = state.studyType;
+  const poolAll = type === 'short' ? (BANK2.short || []) : type === 'calc' ? (BANK2.calc || []) : ALL;
+  const wrongN = type === 'choice' ? wrongCount() : 0;
   const filters = [
-    ['all', '全部 ' + ALL.length],
-    ['wrong', '只看错题 ' + wrongCount()],
+    ['all', '全部 ' + poolAll.length],
+    ['wrong', '只看错题 ' + wrongN],
     ['star', '只看收藏 ' + starCount()],
   ];
   fbox.innerHTML = '';
@@ -1106,18 +1134,32 @@ function renderStudy(){
   box.innerHTML = '';
   list.forEach((q, idx) => {
     const item = document.createElement('div');
-    item.className = 'sq' + (state.studyHide ? ' hide-ans' : '');
-    item.innerHTML =
-      '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">' +
-        '<span class="no">' + String(idx + 1).padStart(2, '0') + ' · ' + escapeHtml(q.cat) + '</span>' +
-        '<span style="flex:1"></span>' +
-        '<button class="mark-btn ' + (isStar(q.id) ? 'on' : '') + '" title="收藏">★</button>' +
-      '</div>' +
-      '<div class="stem">' + escapeHtml(q.q) + '</div>' +
-      '<div class="opts">' +
-        q.options.map((o, i) => '<div class="so ' + (i === q.answer ? 'ans' : '') + '"><span class="k">' + LETTERS[i] + '</span><span>' + escapeHtml(o) + '</span></div>').join('') +
-      '</div>' +
-      '<div class="ex"><b>解析：</b>' + escapeHtml(q.explain) + '</div>';
+    item.className = 'sq' + (state.studyHide ? ' hide-ans' : '') + (type === 'choice' ? '' : ' sq-big');
+    const starBtnHtml = '<button class="mark-btn ' + (isStar(q.id) ? 'on' : '') + '" title="收藏">★</button>';
+
+    if (type === 'choice') {
+      item.innerHTML =
+        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">' +
+          '<span class="no">' + String(idx + 1).padStart(2, '0') + ' · ' + escapeHtml(q.cat) + '</span>' +
+          '<span style="flex:1"></span>' + starBtnHtml +
+        '</div>' +
+        '<div class="stem">' + escapeHtml(q.q) + '</div>' +
+        '<div class="opts">' +
+          q.options.map((o, i) => '<div class="so ' + (i === q.answer ? 'ans' : '') + '"><span class="k">' + LETTERS[i] + '</span><span>' + escapeHtml(o) + '</span></div>').join('') +
+        '</div>' +
+        '<div class="ex"><b>解析：</b>' + escapeHtml(q.explain) + '</div>';
+    } else {
+      // 简答 / 计算：题干 + 参考答案（可隐藏）
+      item.innerHTML =
+        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">' +
+          '<span class="no">' + String(idx + 1).padStart(2, '0') + ' · ' + escapeHtml(q.cat) + ' · ' + (type === 'short' ? '简答题' : '计算分析题') + '</span>' +
+          '<span style="flex:1"></span>' + starBtnHtml +
+        '</div>' +
+        '<div class="stem">' + escapeHtml(q.q) + '</div>' +
+        '<div class="so ans big-ans"><span class="k">答</span><span>' + escapeHtml(q.answer).replace(/\n/g, '<br>') + '</span></div>' +
+        (q.tip ? '<div class="ex"><b>💡 提示：</b>' + escapeHtml(q.tip) + '</div>' : '');
+    }
+
     item.querySelector('.stem').onclick = () => item.classList.toggle('hide-ans');
     item.querySelectorAll('.so').forEach(el => el.onclick = () => item.classList.toggle('hide-ans'));
     const starBtn = item.querySelector('.mark-btn');
@@ -1592,6 +1634,17 @@ function bind(){
   });
   $('themeBtn').onclick = cycleTheme;
   $('studyBtn').onclick = () => setMode('study');
+  if ($('studyTypeFilter')) {
+    document.querySelectorAll('#studyTypeFilter button').forEach(b => {
+      b.onclick = () => {
+        document.querySelectorAll('#studyTypeFilter button').forEach(x => x.classList.remove('on'));
+        b.classList.add('on');
+        state.studyType = b.dataset.t;
+        state.studyFilter = 'all';   // 切题型时复位筛选
+        renderStudy();
+      };
+    });
+  }
   $('studySearch').oninput = (e) => { state.keyword = e.target.value; renderStudy(); };
   $('hideAns').onchange = (e) => { state.studyHide = e.target.checked; renderStudy(); };
   $('expandAllBtn').onclick = () => {
@@ -1686,7 +1739,7 @@ function escapeHtml(s){
 
 
 /* =================== 云端账号 =================== */
-const CLOUD_API = '';   // 同源 /api（Pages Functions + D1）
+const CLOUD_API = 'https://net-quiz-api.2185841847.workers.dev';   // 云端 API（Worker + D1）
 const TOKEN_KEY = 'net_quiz_token';
 let cloudUser = null;   // 云端登录用户名（null = 未登录云端）
 let syncTimer = null;
